@@ -1,0 +1,13 @@
+[run]
+source =
+    src
+    main
+omit =
+    */__init__.py
+    src/domain/database.py
+    src/domain/mem0_extensions/*
+
+[report]
+exclude_lines =
+    pragma: no cover
+    if __name__ == "__main__":

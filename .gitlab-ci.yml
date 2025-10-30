@@ -1,0 +1,389 @@
+include:
+  - project: devops/job-templates
+    ref: v3.0.0
+    file: python-jobs.yml
+  - project: devops/job-templates
+    ref: v3.0.0
+    file: cicd-stages.yml
+  - project: devops/job-templates
+    ref: v3.0.0
+    file: test-jobs.yml
+  - project: devops/job-templates
+    ref: v3.0.0
+    file: security-jobs.yml
+  - project: devops/job-templates
+    ref: v3.0.0
+    file: deploy-jobs.yml
+  - project: devops/job-templates
+    ref: v3.0.0
+    file: change-jobs.yml
+  - project: devops/cicd-constructs
+    ref: v3.0.0
+    file: cicd-constructs.yml
+
+.set_version: &set_version
+  - export APP_VERSION=`grep "version=" main.py | grep -o '"[^"]\+"' | sed 's/"//g'`
+  - export BUILD_ARGS="--build-arg VERSION=${APP_VERSION}"
+  - echo -e "\x1b[36;1mAPP_VERSION set to \x1b[35;1m[${APP_VERSION}]\x1b[36;1m ...\e[0m"
+
+.replace_values: &replace_values
+  - echo "Replacing kubernetes config files with values from environment variables"
+  - sed -i "s~_APP_NAME~${APP_NAME}~g" ${INFRA_CONFIG_PATH}/*
+  - sed -i "s~_APP_VERSION~${APP_VERSION}~g" ${INFRA_CONFIG_PATH}/*
+  - sed -i "s~_APP_TAG~${APP_TAG}~g" ${INFRA_CONFIG_PATH}/*
+  - sed -i "s~_HARBOR_IMAGE~${HARBOR_IMAGE}~g" ${INFRA_CONFIG_PATH}/*
+  - sed -i "s~_KOB_NAMESPACE~${KOB_NAMESPACE}~g" ${INFRA_CONFIG_PATH}/*
+
+variables:
+  APP_NAME: aidaas-agent-memory
+  APP_TAG: latest
+  HARBOR_IMAGE: ${HARBOR_SERVER}/${HARBOR_NAMESPACE}/${APP_NAME}
+  PY_FILE: main.py
+  REQ_FILE: requirements.txt
+  TARGET: ${CI_PROJECT_DIR}/target
+  VAULT_HARBOR_SECRET_PATH: kv/HARBOR
+  DEPLOYMENT_NAME: ${APP_NAME}-deployment
+  SERVICE_NAME: ${APP_NAME}-service
+  CONFIGMAP_NAME: ${APP_NAME}-configmap
+
+compile-package:
+  extends: .compile-package-python
+  before_script:
+    - *set_version
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+
+unit-test:
+  extends: .unit-test-python
+  variables:
+    UNIT_TEST_FILE: "-m coverage run -m pytest --verbose --color=yes tests/unit"
+    REQ_FILE: requirements-dev.txt
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+  allow_failure: false
+
+# CODE QUALITY AND SCANS
+code-quality:
+  extends: .code-quality
+  variables:
+    SONAR_LANG: python
+    SONAR_IMAGE_TAG: $SONAR_IMAGE
+    SONAR_PROJECT_NAME: $CI_PROJECT_NAME
+    SONAR_EXCLUSIONS: "**/*.xml, **/*.xlsm, **/*.xsd, **/*.css, **/*.less, **/*.scss, tests/**, **/__init__.py, src/core/**, src/domain/**"
+    COVERAGE_FILE_PY: $CI_PROJECT_DIR/coverage.xml
+    REQ_FILE: requirements-dev.txt
+    UNIT_TEST_FILE: "-m pytest --verbose --color=yes tests/unit"
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/ #skip verify jobs when they timeout
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+  retry: 2
+  allow_failure: false
+
+sast-scan:
+  extends: .sast-scan
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/ #skip verify jobs when they timeout
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+  retry: 2
+  allow_failure: false
+
+sca-scan:
+  extends: .sca-scan
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/ #skip verify jobs when they timeout
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+  retry: 2
+  allow_failure: false
+
+xray-scan:
+  extends: .xray-scan
+  variables:
+    ARTIFACT_LANG: default
+    ARTIFACT_SECRET_PATH: kv/ARTIFACTORY
+  retry: 2
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/ #skip verify jobs when they timeout
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+  allow_failure: false
+
+k8s-files-scan:
+  extends: .k8s-files-scan
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/ #skip verify jobs when they timeout
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+  retry: 2
+  allow_failure: false
+
+malware-scan:
+  extends: .malware-scan
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/ #skip verify jobs when they timeout
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([fF]eat|[cC]hore|[dD]ev|[uU]at|[mM]ain).*$/ || $CI_PIPELINE_SOURCE == "merge_request_event"
+  retry: 2
+  allow_failure: false
+
+# BUILD DOCKER IMAGE
+build-docker-dev:
+  extends: .build-container-image
+  environment:
+    deployment_tier: development
+    name: dev
+  variables:
+    DOCKERFILE: Dockerfile
+  artifacts:
+    paths:
+      - main.py
+  before_script:
+    - *set_version
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([dD]ev).*$/
+
+build-docker-uat:
+  extends: .build-container-image
+  environment:
+    deployment_tier: development
+    name: dev
+  variables:
+    DOCKERFILE: Dockerfile
+  artifacts:
+    paths:
+      - main.py
+  before_script:
+    - *set_version
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([uU]at).*$/
+
+build-docker-prod:
+  extends: .build-container-image
+  environment:
+    deployment_tier: production
+    name: prod-pc1
+  variables:
+    DOCKERFILE: Dockerfile
+  artifacts:
+    paths:
+      - main.py
+  before_script:
+    - *set_version
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+
+container-scan:
+  extends: .csx-scan
+  artifacts:
+    paths:
+      - main.py
+  before_script:
+    - *set_version
+    - export HARBOR_IMAGE="harbor.dell.com/${HARBOR_NAMESPACE}/${CI_PROJECT_NAME}:${APP_VERSION}-${CI_COMMIT_SHORT_SHA}"
+  rules:
+    - if: $SKIP_VERIFY_STAGE =~ /^([tTrRuUeE]).*$/
+      when: never
+    - if: $CI_COMMIT_BRANCH =~ /^([dD]ev).*$/
+
+deploy-k8s-dev:
+  extends: .deploy-k8s
+  environment:
+    deployment_tier: development
+    name: dev
+  variables:
+    PKS_NAMESPACE: ai-daas-dev
+    VAULT_CONFIG_PATH: kv/DEV/KOB
+    # VAULT_SECRET_PATH: kv/DEV/TEMPLATE-API
+    INFRA_CONFIG_PATH: infra/dev
+    TARGET_K8S_OBJECTS: ${INFRA_CONFIG_PATH}/deployment.yml,${INFRA_CONFIG_PATH}/service.yml,${INFRA_CONFIG_PATH}/configmap.yml
+  before_script:
+    - *set_version
+    - *replace_values
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([dD]ev).*$/
+
+deploy-k8s-uat:
+  extends: .deploy-k8s
+  environment:
+    deployment_tier: development
+    name: dev
+  variables:
+    KOB_NAMESPACE: ai-daas-uat
+    VAULT_CONFIG_PATH: kv/UAT/KOB
+    # VAULT_SECRET_PATH: kv/DEV/TEMPLATE-API
+    INFRA_CONFIG_PATH: infra/uat
+    TARGET_K8S_OBJECTS: ${INFRA_CONFIG_PATH}/deployment.yml,${INFRA_CONFIG_PATH}/service.yml,${INFRA_CONFIG_PATH}/configmap.yml,${INFRA_CONFIG_PATH}/virtualserver.yml
+  before_script:
+    - *set_version
+    - *replace_values
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([uU]at).*$/
+
+# deploy-k8s-prod-p1:
+#   extends: .deploy-k8s-prod
+#   variables:
+#     PKS_NAMESPACE: ai-daas-prd
+#     VAULT_CONFIG_PATH: kv/KOB/PC1
+#     # VAULT_SECRET_PATH: kv/PRD/TEMPLATE-API
+#     INFRA_CONFIG_PATH: infra/prod
+#     TARGET_K8S_OBJECTS: ${INFRA_CONFIG_PATH}/deployment.yml,${INFRA_CONFIG_PATH}/service.yml,${INFRA_CONFIG_PATH}/configmap.yml
+#     YML_CONTENT_REPLACE_JSON: >
+#       {
+#           "virtualserver": {
+#               "_SUBDOMAIN": "aidaas-p1"
+#           }
+#       }
+#   stage: deploy-prod
+#   before_script:
+#     - *set_version
+#     - *replace_values
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+
+# deploy-k8s-prod-s1:
+#   extends: .deploy-k8s-prod
+#   environment:
+#     deployment_tier: production
+#     name: prod-pc1
+#   variables:
+#     KOB_NAMESPACE: ai-daas-prd
+#     VAULT_CONFIG_PATH: kv/S3B/KOB
+#     INFRA_CONFIG_PATH: infra/prod
+#     TARGET_K8S_OBJECTS: ${INFRA_CONFIG_PATH}/deployment.yml,${INFRA_CONFIG_PATH}/service.yml,${INFRA_CONFIG_PATH}/configmap.yml
+#     YML_CONTENT_REPLACE_JSON: >
+#       {
+#           "virtualserver": {
+#               "_SUBDOMAIN": "aidaas-s1"
+#           }
+#       }
+#   stage: deploy-prod
+#   before_script:
+#     - *set_version
+#     - *replace_values
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+
+healthcheck-dev:
+  extends: .healthcheck
+  variables:
+    HEALTH_CHECK_URL: "https://${APP_NAME}.aidaas-r1.kob.dell.com/api/v1/health"
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([dD]ev).*$/
+  allow_failure: false
+
+healthcheck-uat:
+  extends: .healthcheck
+  variables:
+    HEALTH_CHECK_URL: "https://${APP_NAME}.aidaas-r2-np.kob.dell.com/api/v1/health"
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([uU]at).*$/
+  allow_failure: false
+
+# healthcheck-prod-p1:
+#   extends: .healthcheck
+#   stage: validate-prod
+#   variables:
+#     HEALTH_CHECK_URL: "https://${APP_NAME}.aidaas-p1.kob.dell.com/v1/health"
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+#   allow_failure: false
+
+# healthcheck-prod-s1:
+#   extends: .healthcheck
+#   stage: validate-prod
+#   allow_failure: false
+#   variables:
+#     HEALTH_CHECK_URL: "https://${APP_NAME}.aidaas-s1.kob.dell.com/v1/health"
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+
+# #SNOW INTEGRATION
+# create-rfc:
+#   extends: .create-rfc-standard
+#   environment:
+#     deployment_tier: production
+#     name: prod-pc1
+#   script:
+#     - curl -s $BP_VERSION_SH > bp_version.sh;source bp_version.sh
+#     - export VAULT_ADDR=$PROD_VAULT_ADDR; echo "Vault address --> $VAULT_ADDR"
+#     - echo -e "\x1b[36;1mRunning \x1b[35;1m[$CI_JOB_STAGE]\x1b[36;1m stage with $CI_JOB_IMAGE ...\e[0m"
+#     - snowctl create change standard-change.json --duration=60,m --project-id=$DB_PROJ_ID
+#     - snowctl add note "Change Request created by GitLab Job $CI_JOB_URL" --change
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+#   allow_failure: false
+
+# update-rfc:deploy:
+#   extends: .update-rfc-deploy
+#   environment:
+#     deployment_tier: production
+#     name: prod-pc1
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+#   allow_failure: false
+
+# update-rfc:validate:
+#   extends: .update-rfc-validate
+#   environment:
+#     deployment_tier: production
+#     name: prod-pc1
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+#   allow_failure: false
+
+# #PLX INTEGRATION
+plx-job-nonprod:
+  extends:
+    - .plx-integration
+  environment:
+    deployment_tier: development
+    name: dev
+  variables:
+    NAMESPACE: ai-daas-dev
+    VAULT_CONFIG_PATH: kv/DEV/KOB
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([dD]ev).*$/
+  allow_failure: false
+
+plx-job-uat:
+  extends:
+    - .plx-integration
+  environment:
+    deployment_tier: development
+    name: dev
+  variables:
+    NAMESPACE: ai-daas-uat
+    VAULT_CONFIG_PATH: kv/UAT/KOB
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^([uU]at).*$/
+  allow_failure: false
+
+# plx-job-prod-pc1:
+#   extends:
+#     - .plx-integration-prod
+#   environment:
+#     deployment_tier: production
+#     name: prod-pc1
+#   variables:
+#     NAMESPACE: ai-daas-prd
+#     VAULT_CONFIG_PATH: kv/PC1/KOB
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+#   allow_failure: false
+
+# plx-job-prod-s3b:
+#   extends:
+#     - .plx-integration-prod
+#   environment:
+#     deployment_tier: production
+#     name: prod-pc1
+#   variables:
+#     PKS_NAMESPACE: ai-daas-prd
+#     VAULT_CONFIG_PATH: kv/S3B/KOB
+#   rules:
+#     - if: $CI_COMMIT_BRANCH =~ /^([Mm]ain).*$/
+#   allow_failure: false

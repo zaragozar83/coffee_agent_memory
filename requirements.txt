@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+redis
+pydantic
+langchain>=0.0.339
+langchain-community>=0.0.16
+langchain-core>=0.1.17
+langchain-redis>=0.0.1
+langchain-openai>=0.0.5
+langgraph
+langmem
+openai
+python-dotenv
+pgvector
+psycopg2-binary
+requests
+typing_extensions
